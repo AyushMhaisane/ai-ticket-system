@@ -1,0 +1,302 @@
+{
+  "name": "Ticket-Management-System",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "new-ticket",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -400,
+        0
+      ],
+      "id": "7685cb76-8c55-4837-aa9f-ccb4b5eef122",
+      "name": "Webhook",
+      "webhookId": "4e99628d-4c2f-4fd1-b03c-40b4c11c3d6a"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=AIzaSyC4CIjbNaPNjahCwSA-CQUW_ocZIiCf0RU",
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ JSON.stringify({   \"contents\": [{     \"parts\": [{       \"text\": `Analyze this ticket: \"${$('Webhook').first().json.body.record.description.replace(/(\\r\\n|\\n|\\r)/gm, \" \")}\".  Classify into exactly one: 'User Interface (UI)', 'Login/Access', 'Database/Data', 'Connectivity/Network', 'Payment/Billing', 'Other'.  Determine priority (LOW, MEDIUM, HIGH, CRITICAL).  Return ONLY JSON: { \"category\": \"...\", \"priority\": \"...\" }`     }]   }] }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.3,
+      "position": [
+        -192,
+        0
+      ],
+      "id": "f3a7bc75-fc0d-4de8-9c61-a6e73ff2881d",
+      "name": "HTTP Request"
+    },
+    {
+      "parameters": {
+        "jsCode": "// 1. Dig down to find the text Gemini sent back\nconst rawText = items[0].json.candidates[0].content.parts[0].text;\n\n// 2. Remove the \"```json\" and \"```\" markers to get pure JSON\nconst cleanText = rawText.replace(/```json|```/g, '').trim();\n\n// 3. Turn the text string into a real Object\nconst aiDecision = JSON.parse(cleanText);\n\n// 4. Return it nicely\nreturn [{ json: aiDecision }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        16,
+        0
+      ],
+      "id": "3a50ab45-d027-4557-908e-3bdc8ea78568",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "skills",
+        "returnAll": true,
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "name",
+              "condition": "eq",
+              "keyValue": "={{ $json.category }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        208,
+        0
+      ],
+      "id": "e5b87391-e785-43c1-934b-03bb6b6e7706",
+      "name": "Find Skill ID",
+      "alwaysOutputData": true,
+      "credentials": {
+        "supabaseApi": {
+          "id": "g5Xn8PmQdRhHetdT",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "moderator_skills",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "skill_id",
+              "condition": "eq",
+              "keyValue": "={{ $json.id }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        400,
+        0
+      ],
+      "id": "23b71991-4399-472a-be86-73b1817eb5ac",
+      "name": "Find Moderators with that Skill",
+      "alwaysOutputData": true,
+      "credentials": {
+        "supabaseApi": {
+          "id": "g5Xn8PmQdRhHetdT",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "moderators",
+        "returnAll": true,
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $json.moderator_id }}"
+            },
+            {
+              "keyName": "status",
+              "condition": "eq",
+              "keyValue": "AVAILABLE"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        576,
+        0
+      ],
+      "id": "96a3e384-6cf5-4303-b37d-1180139e29df",
+      "name": "Get Moderator Details",
+      "alwaysOutputData": true,
+      "credentials": {
+        "supabaseApi": {
+          "id": "g5Xn8PmQdRhHetdT",
+          "name": "Supabase account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const candidates = items.map(item => item.json);\n\n// Safety check\nif (candidates.length === 0 || !candidates[0].id) {\n  return [{ json: { action: \"NO_MATCH\" } }];\n}\n\n// 1. Filter out Burned Out people (Score > 5)\nlet safeCandidates = candidates.filter(c => c.burnout_score <= 5);\nif (safeCandidates.length === 0) safeCandidates = candidates;\n\n// 2. Sort by Experience (Highest First)\nsafeCandidates.sort((a, b) => b.experience_level - a.experience_level);\n\n// 3. Pick Top Result\nreturn [{ json: { \n  action: \"ASSIGN\", \n  moderator_id: safeCandidates[0].id \n}}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -128,
+        224
+      ],
+      "id": "ab98a6c7-0a10-48a5-925c-f9f59e238ff3",
+      "name": "Pick the Winner"
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "tickets",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Webhook').first().json.body.record.id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "assigned_to",
+              "fieldValue": "={{ $json.moderator_id }}"
+            },
+            {
+              "fieldId": "status",
+              "fieldValue": "PENDING_ACCEPTANCE"
+            },
+            {
+              "fieldId": "priority",
+              "fieldValue": "={{ $('Code in JavaScript1').first().json.priority }}"
+            }
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        16,
+        224
+      ],
+      "id": "cdd7efd2-db61-4165-837e-59b99d3ab3a6",
+      "name": "Final Assignment",
+      "credentials": {
+        "supabaseApi": {
+          "id": "g5Xn8PmQdRhHetdT",
+          "name": "Supabase account"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Skill ID": {
+      "main": [
+        [
+          {
+            "node": "Find Moderators with that Skill",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Find Skill ID",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Find Moderators with that Skill": {
+      "main": [
+        [
+          {
+            "node": "Get Moderator Details",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Moderator Details": {
+      "main": [
+        [
+          {
+            "node": "Pick the Winner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Pick the Winner": {
+      "main": [
+        [
+          {
+            "node": "Final Assignment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": true,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "e29d7cdb-9654-4a76-b8ef-89cc34e1d4c8",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "810fbe7cde677eec5309dfc946bcb31b64af469121afd4d2f6e7dd6074519772"
+  },
+  "id": "OUzA33KhL5P8qy1a",
+  "tags": []
+}
